@@ -1,0 +1,171 @@
+Pager usage is off.
+Null display is "(null)".
+
+#### 0. Setup (superuser): a demo coupon and some handles ####
+INSERT 0 1
+
+#### 1. Customer registers and logs in (role app_api) ####
+SET
+ login_ok | wrong_password_rejected 
+----------+-------------------------
+ t        | t
+(1 row)
+
+ acting_as 
+-----------
+ 20018
+(1 row)
+
+
+#### 2. Customer saves three passengers: adult, child, infant ####
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+
+#### 3. Search Tehran -> Mashhad (any trip type) ####
+ trip_type |    provider    | departs_tehran_time |     from_station     |     to_station      | min_adult_price | available_seats 
+-----------+----------------+---------------------+----------------------+---------------------+-----------------+-----------------
+ train     | فدک            | 2026-12-17 09:00    | ایستگاه راه‌آهن تهران | ایستگاه راه‌آهن مشهد |        11400000 |             126
+ train     | سیر و سفر ریلی | 2026-12-17 12:00    | ایستگاه راه‌آهن تهران | ایستگاه راه‌آهن مشهد |        10590000 |             170
+(2 rows)
+
+
+#### 4. Book the trip for all three: seats are chosen and locked, fares depend on age ####
+ booking_id | status  |  hold_left  | subtotal | total_amount 
+------------+---------+-------------+----------+--------------
+      67778 | pending | 14 min 59 s | 17100000 |     17100000
+(1 row)
+
+ ticket_id | first_name | passenger_category |   seat    | price_paid |  status  
+-----------+------------+--------------------+-----------+------------+----------
+    105531 | Demo       | adult              | 1-4       |   11400000 | reserved
+    105532 | Sara       | child              | 1-6       |    5700000 | reserved
+    105533 | Baby       | infant             | (no seat) |          0 | reserved
+(3 rows)
+
+
+#### 5. Apply coupon, then pay from the wallet (after the bank confirmed a top-up) ####
+ discount 
+----------
+  1710000
+(1 row)
+
+RESET
+SET
+ wallet_balance_after_topup 
+----------------------------
+                   16390000
+(1 row)
+
+RESET
+SET
+ gateway_payment_needed 
+------------------------
+                 (null)
+(1 row)
+
+ booking_id |  status   | total_amount 
+------------+-----------+--------------
+      67778 | confirmed |     15390000
+(1 row)
+
+ ticket_number | first_name | status 
+---------------+------------+--------
+ TK0000105531  | Demo       | issued
+ TK0000105532  | Sara       | issued
+ TK0000105533  | Baby       | issued
+(3 rows)
+
+ tx_type |  amount  | balance_after 
+---------+----------+---------------
+ deposit | 16390000 |      16390000
+ payment | 15390000 |       1000000
+(2 rows)
+
+
+#### 6. Customer cancels the adult ticket: penalty by hours left, refund to wallet ####
+ penalty_percent | refund_amount | destination |  status   
+-----------------+---------------+-------------+-----------
+              10 |       9234000 | wallet      | completed
+(1 row)
+
+ wallet_balance 
+----------------
+       10234000
+(1 row)
+
+
+#### 7. What the customer role can NOT do (the ERRORs below are the expected result) ####
+ bookings_i_can_see 
+--------------------
+                  1
+(1 row)
+
+psql:sql/demo_walkthrough.sql:92: ERROR:  permission denied for table wallet
+psql:sql/demo_walkthrough.sql:93: ERROR:  permission denied for table app_user
+psql:sql/demo_walkthrough.sql:94: ERROR:  permission denied for function wallet_deposit
+psql:sql/demo_walkthrough.sql:95: ERROR:  permission denied for table ticket
+
+#### 8. Support agent: sees all bookings but only MASKED passenger data ####
+RESET
+SET
+ acting_as_support 
+-------------------
+ 20001
+(1 row)
+
+ sees_all_bookings 
+-------------------
+ t
+(1 row)
+
+ first_name | national_id_masked | birth_date 
+------------+--------------------+------------
+ Demo       | 001*****78         | 1990-05-20
+ Sara       | 008*****21         | 2020-12-11
+ Baby       | 001*****33         | 2025-12-11
+(3 rows)
+
+psql:sql/demo_walkthrough.sql:106: ERROR:  permission denied for table passenger
+
+#### 9. Analyst: aggregated numbers, no personal data ####
+RESET
+SET
+ trip_type | tickets |  gross_rial   
+-----------+---------+---------------
+ flight    |   36299 | 1701287930000
+ train     |   18212 |  204372570000
+ bus       |   28871 |  177204520000
+(3 rows)
+
+ age_band | count 
+----------+-------
+ 12-29    |  9084
+ 30-49    | 14967
+ 50+      | 16557
+ under 12 |  7047
+(4 rows)
+
+psql:sql/demo_walkthrough.sql:116: ERROR:  permission denied for table app_user
+
+#### 10. Scheduler and DBA: reconciliation and the audit trail ####
+RESET
+SET
+ wallets_out_of_balance 
+------------------------
+                      0
+(1 row)
+
+RESET
+SET
+    at    | action | from_status | to_status | actor_id 
+----------+--------+-------------+-----------+----------
+ 19:07:32 | INSERT | (null)      | pending   |    20018
+ 19:07:32 | UPDATE | pending     | pending   |    20018
+ 19:07:32 | UPDATE | pending     | pending   |    20018
+ 19:07:32 | UPDATE | pending     | confirmed |    20018
+(4 rows)
+
+RESET
+
+Demo finished.

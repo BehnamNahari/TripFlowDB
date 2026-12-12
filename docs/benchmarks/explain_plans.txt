@@ -1,0 +1,560 @@
+
+====================================================================================================
+E1: Q17 funnel: 3 correlated EXISTS -> set-based LEFT JOINs (rewrite)
+====================================================================================================
+
+--- BEFORE ---
+Aggregate (actual time=261.036..261.039 rows=1 loops=1)
+  Buffers: shared hit=709388
+  ->  Seq Scan on booking b (actual time=0.006..3.853 rows=67441 loops=1)
+        Buffers: shared hit=816
+  SubPlan 1
+    ->  Index Scan using ix_payment_booking on payment p (actual time=0.001..0.001 rows=1 loops=67441)
+          Index Cond: (booking_id = b.booking_id)
+          Filter: (status = 'success'::text)
+          Rows Removed by Filter: 0
+          Buffers: shared hit=197611
+  SubPlan 3
+    ->  Nested Loop (actual time=0.001..0.001 rows=1 loops=67441)
+          Buffers: shared hit=375883
+          ->  Index Scan using ix_ticket_booking on ticket t (actual time=0.001..0.001 rows=1 loops=67441)
+                Index Cond: (booking_id = b.booking_id)
+                Filter: (status = 'issued'::text)
+                Rows Removed by Filter: 0
+                Buffers: shared hit=202492
+          ->  Index Scan using trip_trip_id_trip_type_key on trip tr (actual time=0.001..0.001 rows=1 loops=57797)
+                Index Cond: (trip_id = t.trip_id)
+                Filter: (arrival_time <= now())
+                Rows Removed by Filter: 0
+                Buffers: shared hit=173391
+  SubPlan 5
+    ->  Index Only Scan using review_booking_id_key on review r (actual time=0.000..0.000 rows=0 loops=67441)
+          Index Cond: (booking_id = b.booking_id)
+          Heap Fetches: 195
+          Buffers: shared hit=135078
+Planning:
+  Buffers: shared hit=14
+Planning Time: 0.409 ms
+Execution Time: 262.152 ms
+
+--- AFTER ---
+Aggregate (actual time=134.878..134.890 rows=1 loops=1)
+  Buffers: shared hit=3611
+  ->  Hash Left Join (actual time=75.713..130.931 rows=67441 loops=1)
+        Hash Cond: (b.booking_id = review.booking_id)
+        Buffers: shared hit=3611
+        ->  Hash Left Join (actual time=73.777..117.315 rows=67441 loops=1)
+              Hash Cond: (b.booking_id = t.booking_id)
+              Buffers: shared hit=3419
+              ->  Hash Left Join (actual time=32.100..58.252 rows=67441 loops=1)
+                    Hash Cond: (b.booking_id = payment.booking_id)
+                    Buffers: shared hit=1712
+                    ->  Seq Scan on booking b (actual time=0.006..4.658 rows=67441 loops=1)
+                          Buffers: shared hit=816
+                    ->  Hash (actual time=31.924..31.927 rows=58503 loops=1)
+                          Buckets: 65536  Batches: 1  Memory Usage: 2798kB
+                          Buffers: shared hit=896
+                          ->  HashAggregate (actual time=18.750..25.620 rows=58503 loops=1)
+                                Group Key: payment.booking_id
+                                Batches: 1  Memory Usage: 5393kB
+                                Buffers: shared hit=896
+                                ->  Seq Scan on payment (actual time=0.005..7.021 rows=67133 loops=1)
+                                      Filter: (status = 'success'::text)
+                                      Rows Removed by Filter: 8191
+                                      Buffers: shared hit=896
+              ->  Hash (actual time=41.484..41.489 rows=45596 loops=1)
+                    Buckets: 65536  Batches: 1  Memory Usage: 2294kB
+                    Buffers: shared hit=1707
+                    ->  HashAggregate (actual time=30.573..35.800 rows=45596 loops=1)
+                          Group Key: t.booking_id
+                          Batches: 1  Memory Usage: 3345kB
+                          Buffers: shared hit=1707
+                          ->  Hash Join (actual time=0.441..19.749 rows=70557 loops=1)
+                                Hash Cond: (t.trip_id = tr.trip_id)
+                                Buffers: shared hit=1707
+                                ->  Seq Scan on ticket t (actual time=0.008..10.697 rows=82758 loops=1)
+                                      Filter: (status = 'issued'::text)
+                                      Rows Removed by Filter: 22227
+                                      Buffers: shared hit=1664
+                                ->  Hash (actual time=0.426..0.428 rows=2010 loops=1)
+                                      Buckets: 2048  Batches: 1  Memory Usage: 95kB
+                                      Buffers: shared hit=43
+                                      ->  Seq Scan on trip tr (actual time=0.004..0.261 rows=2010 loops=1)
+                                            Filter: (arrival_time <= now())
+                                            Rows Removed by Filter: 1190
+                                            Buffers: shared hit=43
+        ->  Hash (actual time=1.882..1.882 rows=12194 loops=1)
+              Buckets: 16384  Batches: 1  Memory Usage: 605kB
+              Buffers: shared hit=192
+              ->  Seq Scan on review (actual time=0.008..0.852 rows=12194 loops=1)
+                    Buffers: shared hit=192
+Planning:
+  Buffers: shared hit=16
+Planning Time: 0.440 ms
+Execution Time: 136.486 ms
+
+====================================================================================================
+E2: Q09 sold-out trips: filter trips BEFORE aggregating seats instead of through the view (rewrite)
+====================================================================================================
+
+--- BEFORE ---
+Limit (actual time=185.894..186.364 rows=15 loops=1)
+  Buffers: shared hit=4115
+  ->  Sort (actual time=185.893..186.361 rows=15 loops=1)
+        Sort Key: (round(((100.0 * sum(((count(*) - count(t.ticket_id))))) / sum((count(*)))), 1)), tr.departure_time, tr.trip_id
+        Sort Method: quicksort  Memory: 26kB
+        Buffers: shared hit=4115
+        ->  GroupAggregate (actual time=185.766..186.348 rows=15 loops=1)
+              Group Key: tr.trip_id, so.name, sd.name
+              Filter: ((sum(((count(*) - count(t.ticket_id)))) * '10'::numeric) < sum((count(*))))
+              Rows Removed by Filter: 209
+              Buffers: shared hit=4115
+              ->  Sort (actual time=185.742..186.223 rows=351 loops=1)
+                    Sort Key: tr.trip_id, so.name, sd.name
+                    Sort Method: quicksort  Memory: 68kB
+                    Buffers: shared hit=4115
+                    ->  Hash Join (actual time=184.844..186.128 rows=351 loops=1)
+                          Hash Cond: (ts.trip_id = tr.trip_id)
+                          Buffers: shared hit=4115
+                          ->  Finalize HashAggregate (actual time=184.415..185.406 rows=4900 loops=1)
+                                Group Key: ts.trip_id, ts.seat_class_id
+                                Batches: 1  Memory Usage: 1297kB
+                                Buffers: shared hit=4099
+                                ->  Gather (actual time=179.072..183.021 rows=4932 loops=1)
+                                      Workers Planned: 1
+                                      Workers Launched: 1
+                                      Buffers: shared hit=4099
+                                      ->  Partial HashAggregate (actual time=161.447..161.915 rows=2466 loops=2)
+                                            Group Key: ts.trip_id, ts.seat_class_id
+                                            Batches: 1  Memory Usage: 1041kB
+                                            Buffers: shared hit=4099
+                                            Worker 0:  Batches: 1  Memory Usage: 1041kB
+                                            ->  Parallel Hash Left Join (actual time=36.095..117.173 rows=161658 loops=2)
+                                                  Hash Cond: (ts.trip_seat_id = t.trip_seat_id)
+                                                  Buffers: shared hit=4099
+                                                  ->  Parallel Seq Scan on trip_seat ts (actual time=0.009..12.757 rows=161658 loops=2)
+                                                        Buffers: shared hit=2432
+                                                  ->  Parallel Hash (actual time=34.163..34.164 rows=41454 loops=2)
+                                                        Buckets: 131072  Batches: 1  Memory Usage: 4832kB
+                                                        Buffers: shared hit=1664
+                                                        ->  Parallel Seq Scan on ticket t (actual time=0.011..23.904 rows=41454 loops=2)
+                                                              Filter: (status = ANY ('{reserved,issued}'::text[]))
+                                                              Rows Removed by Filter: 11038
+                                                              Buffers: shared hit=1664
+                          ->  Hash (actual time=0.405..0.412 rows=224 loops=1)
+                                Buckets: 1024  Batches: 1  Memory Usage: 34kB
+                                Buffers: shared hit=16
+                                ->  Hash Join (actual time=0.233..0.372 rows=224 loops=1)
+                                      Hash Cond: (r.destination_station_id = sd.station_id)
+                                      Buffers: shared hit=16
+                                      ->  Hash Join (actual time=0.170..0.274 rows=224 loops=1)
+                                            Hash Cond: (r.origin_station_id = so.station_id)
+                                            Buffers: shared hit=15
+                                            ->  Hash Join (actual time=0.145..0.214 rows=224 loops=1)
+                                                  Hash Cond: (tr.route_id = r.route_id)
+                                                  Buffers: shared hit=14
+                                                  ->  Bitmap Heap Scan on trip tr (actual time=0.059..0.082 rows=224 loops=1)
+                                                        Recheck Cond: ((departure_time >= now()) AND (departure_time <= (now() + '14 days'::interval)) AND (status = 'scheduled'::text))
+                                                        Heap Blocks: exact=4
+                                                        Buffers: shared hit=11
+                                                        ->  Bitmap Index Scan on ix_trip_route_departure (actual time=0.054..0.054 rows=224 loops=1)
+                                                              Index Cond: ((departure_time >= now()) AND (departure_time <= (now() + '14 days'::interval)))
+                                                              Buffers: shared hit=7
+                                                  ->  Hash (actual time=0.081..0.083 rows=368 loops=1)
+                                                        Buckets: 1024  Batches: 1  Memory Usage: 29kB
+                                                        Buffers: shared hit=3
+                                                        ->  Seq Scan on route r (actual time=0.004..0.037 rows=368 loops=1)
+                                                              Buffers: shared hit=3
+                                            ->  Hash (actual time=0.021..0.022 rows=78 loops=1)
+                                                  Buckets: 1024  Batches: 1  Memory Usage: 14kB
+                                                  Buffers: shared hit=1
+                                                  ->  Seq Scan on station so (actual time=0.002..0.009 rows=78 loops=1)
+                                                        Buffers: shared hit=1
+                                      ->  Hash (actual time=0.061..0.062 rows=78 loops=1)
+                                            Buckets: 1024  Batches: 1  Memory Usage: 14kB
+                                            Buffers: shared hit=1
+                                            ->  Seq Scan on station sd (actual time=0.036..0.046 rows=78 loops=1)
+                                                  Buffers: shared hit=1
+Planning:
+  Buffers: shared hit=34
+Planning Time: 1.008 ms
+Execution Time: 186.684 ms
+
+--- AFTER ---
+Limit (actual time=21.351..21.356 rows=15 loops=1)
+  Buffers: shared hit=53128
+  CTE up
+    ->  Bitmap Heap Scan on trip tr (actual time=0.089..0.139 rows=224 loops=1)
+          Recheck Cond: ((departure_time >= now()) AND (departure_time <= (now() + '14 days'::interval)) AND (status = 'scheduled'::text))
+          Heap Blocks: exact=4
+          Buffers: shared hit=11
+          ->  Bitmap Index Scan on ix_trip_route_departure (actual time=0.084..0.085 rows=224 loops=1)
+                Index Cond: ((departure_time >= now()) AND (departure_time <= (now() + '14 days'::interval)))
+                Buffers: shared hit=7
+  ->  Sort (actual time=21.350..21.353 rows=15 loops=1)
+        Sort Key: (round(((100.0 * (ss.available)::numeric) / (ss.total)::numeric), 1)), up.departure_time, up.trip_id
+        Sort Method: quicksort  Memory: 26kB
+        Buffers: shared hit=53128
+        ->  Nested Loop (actual time=21.285..21.340 rows=15 loops=1)
+              Buffers: shared hit=53128
+              ->  Nested Loop (actual time=21.279..21.322 rows=15 loops=1)
+                    Buffers: shared hit=53098
+                    ->  Nested Loop (actual time=21.276..21.311 rows=15 loops=1)
+                          Buffers: shared hit=53068
+                          ->  Hash Join (actual time=21.271..21.296 rows=15 loops=1)
+                                Hash Cond: (up.trip_id = ss.trip_id)
+                                Buffers: shared hit=53038
+                                ->  CTE Scan on up (actual time=0.090..0.101 rows=224 loops=1)
+                                      Buffers: shared hit=8
+                                ->  Hash (actual time=21.172..21.173 rows=15 loops=1)
+                                      Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                                      Buffers: shared hit=53030
+                                      ->  Subquery Scan on ss (actual time=21.154..21.167 rows=15 loops=1)
+                                            Buffers: shared hit=53030
+                                            ->  HashAggregate (actual time=21.153..21.165 rows=15 loops=1)
+                                                  Group Key: up_1.trip_id
+                                                  Filter: ((count(*) FILTER (WHERE (t.ticket_id IS NULL)) * 10) < count(*))
+                                                  Batches: 1  Memory Usage: 64kB
+                                                  Rows Removed by Filter: 209
+                                                  Buffers: shared hit=53030
+                                                  ->  Nested Loop Left Join (actual time=0.016..18.763 rows=23438 loops=1)
+                                                        Buffers: shared hit=53030
+                                                        ->  Nested Loop (actual time=0.012..4.414 rows=23438 loops=1)
+                                                              Buffers: shared hit=1825
+                                                              ->  CTE Scan on up up_1 (actual time=0.000..0.097 rows=224 loops=1)
+                                                                    Buffers: shared hit=3
+                                                              ->  Index Scan using trip_seat_trip_id_seat_number_key on trip_seat ts (actual time=0.002..0.011 rows=105 loops=224)
+                                                                    Index Cond: (trip_id = up_1.trip_id)
+                                                                    Buffers: shared hit=1822
+                                                        ->  Index Scan using ux_ticket_active_seat on ticket t (actual time=0.000..0.000 rows=0 loops=23438)
+                                                              Index Cond: (trip_seat_id = ts.trip_seat_id)
+                                                              Buffers: shared hit=51205
+                          ->  Index Scan using route_pkey on route r (actual time=0.001..0.001 rows=1 loops=15)
+                                Index Cond: (route_id = up.route_id)
+                                Buffers: shared hit=30
+                    ->  Index Scan using station_pkey on station so (actual time=0.000..0.000 rows=1 loops=15)
+                          Index Cond: (station_id = r.origin_station_id)
+                          Buffers: shared hit=30
+              ->  Index Scan using station_pkey on station sd (actual time=0.000..0.000 rows=1 loops=15)
+                    Index Cond: (station_id = r.destination_station_id)
+                    Buffers: shared hit=30
+Planning:
+  Buffers: shared hit=27
+Planning Time: 0.589 ms
+Execution Time: 21.406 ms
+
+====================================================================================================
+E3: Q24 utilisation: capacity from vehicle instead of counting 323k seat rows (rewrite; relies on seats = capacity)
+====================================================================================================
+
+--- BEFORE ---
+Incremental Sort (actual time=157.551..157.651 rows=10 loops=1)
+  Sort Key: cap.trip_type, (round(((100.0 * (COALESCE(sold.sold, '0'::bigint))::numeric) / (cap.seats)::numeric), 1)) DESC
+  Presorted Key: cap.trip_type
+  Full-sort Groups: 1  Sort Method: quicksort  Average Memory: 25kB  Peak Memory: 25kB
+  Buffers: shared hit=4259
+  ->  Merge Left Join (actual time=157.527..157.638 rows=10 loops=1)
+        Merge Cond: ((cap.trip_type = sold.trip_type) AND (cap.model = sold.model))
+        Buffers: shared hit=4259
+        ->  Sort (actual time=120.492..120.590 rows=10 loops=1)
+              Sort Key: cap.trip_type, cap.model
+              Sort Method: quicksort  Memory: 25kB
+              Buffers: shared hit=2549
+              ->  Subquery Scan on cap (actual time=120.477..120.579 rows=10 loops=1)
+                    Buffers: shared hit=2549
+                    ->  Finalize GroupAggregate (actual time=120.476..120.575 rows=10 loops=1)
+                          Group Key: v.model, tr.trip_type
+                          Buffers: shared hit=2549
+                          ->  Gather Merge (actual time=120.468..120.564 rows=20 loops=1)
+                                Workers Planned: 1
+                                Workers Launched: 1
+                                Buffers: shared hit=2549
+                                ->  Sort (actual time=98.870..98.876 rows=10 loops=2)
+                                      Sort Key: v.model, tr.trip_type
+                                      Sort Method: quicksort  Memory: 25kB
+                                      Buffers: shared hit=2549
+                                      Worker 0:  Sort Method: quicksort  Memory: 25kB
+                                      ->  Partial HashAggregate (actual time=98.844..98.851 rows=10 loops=2)
+                                            Group Key: v.model, tr.trip_type
+                                            Batches: 1  Memory Usage: 24kB
+                                            Buffers: shared hit=2540
+                                            Worker 0:  Batches: 1  Memory Usage: 24kB
+                                            ->  Hash Join (actual time=0.807..71.064 rows=96914 loops=2)
+                                                  Hash Cond: (tr.vehicle_id = v.vehicle_id)
+                                                  Buffers: shared hit=2540
+                                                  ->  Hash Join (actual time=0.678..51.549 rows=96914 loops=2)
+                                                        Hash Cond: (s.trip_id = tr.trip_id)
+                                                        Buffers: shared hit=2518
+                                                        ->  Parallel Seq Scan on trip_seat s (actual time=0.004..19.680 rows=161658 loops=2)
+                                                              Buffers: shared hit=2432
+                                                        ->  Hash (actual time=0.662..0.664 rows=1931 loops=2)
+                                                              Buckets: 2048  Batches: 1  Memory Usage: 122kB
+                                                              Buffers: shared hit=86
+                                                              ->  Seq Scan on trip tr (actual time=0.006..0.372 rows=1931 loops=2)
+                                                                    Filter: (status = 'completed'::text)
+                                                                    Rows Removed by Filter: 1269
+                                                                    Buffers: shared hit=86
+                                                  ->  Hash (actual time=0.101..0.102 rows=261 loops=2)
+                                                        Buckets: 1024  Batches: 1  Memory Usage: 26kB
+                                                        Buffers: shared hit=6
+                                                        ->  Seq Scan on vehicle v (actual time=0.013..0.043 rows=261 loops=2)
+                                                              Buffers: shared hit=6
+        ->  Sort (actual time=37.021..37.025 rows=10 loops=1)
+              Sort Key: sold.trip_type, sold.model
+              Sort Method: quicksort  Memory: 25kB
+              Buffers: shared hit=1710
+              ->  Subquery Scan on sold (actual time=36.993..37.000 rows=10 loops=1)
+                    Buffers: shared hit=1710
+                    ->  HashAggregate (actual time=36.991..36.997 rows=10 loops=1)
+                          Group Key: v_1.model, tr_1.trip_type
+                          Batches: 1  Memory Usage: 24kB
+                          Buffers: shared hit=1710
+                          ->  Hash Join (actual time=0.463..28.053 rows=67446 loops=1)
+                                Hash Cond: (tr_1.vehicle_id = v_1.vehicle_id)
+                                Buffers: shared hit=1710
+                                ->  Hash Join (actual time=0.398..20.980 rows=67446 loops=1)
+                                      Hash Cond: (t.trip_id = tr_1.trip_id)
+                                      Buffers: shared hit=1707
+                                      ->  Seq Scan on ticket t (actual time=0.004..11.575 rows=80670 loops=1)
+                                            Filter: ((trip_seat_id IS NOT NULL) AND (status = 'issued'::text))
+                                            Rows Removed by Filter: 24315
+                                            Buffers: shared hit=1664
+                                      ->  Hash (actual time=0.389..0.389 rows=1931 loops=1)
+                                            Buckets: 2048  Batches: 1  Memory Usage: 122kB
+                                            Buffers: shared hit=43
+                                            ->  Seq Scan on trip tr_1 (actual time=0.003..0.236 rows=1931 loops=1)
+                                                  Filter: (status = 'completed'::text)
+                                                  Rows Removed by Filter: 1269
+                                                  Buffers: shared hit=43
+                                ->  Hash (actual time=0.056..0.057 rows=261 loops=1)
+                                      Buckets: 1024  Batches: 1  Memory Usage: 26kB
+                                      Buffers: shared hit=3
+                                      ->  Seq Scan on vehicle v_1 (actual time=0.007..0.028 rows=261 loops=1)
+                                            Buffers: shared hit=3
+Planning:
+  Buffers: shared hit=43
+Planning Time: 0.881 ms
+Execution Time: 157.758 ms
+
+--- AFTER ---
+Incremental Sort (actual time=34.132..34.140 rows=10 loops=1)
+  Sort Key: cap.trip_type, (round(((100.0 * (COALESCE(sold.sold, '0'::bigint))::numeric) / (cap.seats)::numeric), 1)) DESC
+  Presorted Key: cap.trip_type
+  Full-sort Groups: 1  Sort Method: quicksort  Average Memory: 25kB  Peak Memory: 25kB
+  Buffers: shared hit=1756
+  ->  Merge Left Join (actual time=34.116..34.131 rows=10 loops=1)
+        Merge Cond: ((cap.trip_type = sold.trip_type) AND (cap.model = sold.model))
+        Buffers: shared hit=1756
+        ->  Sort (actual time=0.733..0.739 rows=10 loops=1)
+              Sort Key: cap.trip_type, cap.model
+              Sort Method: quicksort  Memory: 25kB
+              Buffers: shared hit=46
+              ->  Subquery Scan on cap (actual time=0.725..0.730 rows=10 loops=1)
+                    Buffers: shared hit=46
+                    ->  HashAggregate (actual time=0.724..0.728 rows=10 loops=1)
+                          Group Key: v.model, tr.trip_type
+                          Batches: 1  Memory Usage: 24kB
+                          Buffers: shared hit=46
+                          ->  Hash Join (actual time=0.055..0.493 rows=1931 loops=1)
+                                Hash Cond: (tr.vehicle_id = v.vehicle_id)
+                                Buffers: shared hit=46
+                                ->  Seq Scan on trip tr (actual time=0.003..0.247 rows=1931 loops=1)
+                                      Filter: (status = 'completed'::text)
+                                      Rows Removed by Filter: 1269
+                                      Buffers: shared hit=43
+                                ->  Hash (actual time=0.049..0.050 rows=261 loops=1)
+                                      Buckets: 1024  Batches: 1  Memory Usage: 27kB
+                                      Buffers: shared hit=3
+                                      ->  Seq Scan on vehicle v (actual time=0.002..0.021 rows=261 loops=1)
+                                            Buffers: shared hit=3
+        ->  Sort (actual time=33.374..33.377 rows=10 loops=1)
+              Sort Key: sold.trip_type, sold.model
+              Sort Method: quicksort  Memory: 25kB
+              Buffers: shared hit=1710
+              ->  Subquery Scan on sold (actual time=33.361..33.366 rows=10 loops=1)
+                    Buffers: shared hit=1710
+                    ->  HashAggregate (actual time=33.360..33.364 rows=10 loops=1)
+                          Group Key: v_1.model, tr_1.trip_type
+                          Batches: 1  Memory Usage: 24kB
+                          Buffers: shared hit=1710
+                          ->  Hash Join (actual time=0.413..24.727 rows=67446 loops=1)
+                                Hash Cond: (tr_1.vehicle_id = v_1.vehicle_id)
+                                Buffers: shared hit=1710
+                                ->  Hash Join (actual time=0.368..17.918 rows=67446 loops=1)
+                                      Hash Cond: (t.trip_id = tr_1.trip_id)
+                                      Buffers: shared hit=1707
+                                      ->  Seq Scan on ticket t (actual time=0.002..9.033 rows=80670 loops=1)
+                                            Filter: ((trip_seat_id IS NOT NULL) AND (status = 'issued'::text))
+                                            Rows Removed by Filter: 24315
+                                            Buffers: shared hit=1664
+                                      ->  Hash (actual time=0.363..0.364 rows=1931 loops=1)
+                                            Buckets: 2048  Batches: 1  Memory Usage: 122kB
+                                            Buffers: shared hit=43
+                                            ->  Seq Scan on trip tr_1 (actual time=0.002..0.216 rows=1931 loops=1)
+                                                  Filter: (status = 'completed'::text)
+                                                  Rows Removed by Filter: 1269
+                                                  Buffers: shared hit=43
+                                ->  Hash (actual time=0.043..0.043 rows=261 loops=1)
+                                      Buckets: 1024  Batches: 1  Memory Usage: 26kB
+                                      Buffers: shared hit=3
+                                      ->  Seq Scan on vehicle v_1 (actual time=0.002..0.017 rows=261 loops=1)
+                                            Buffers: shared hit=3
+Planning:
+  Buffers: shared hit=27
+Planning Time: 0.492 ms
+Execution Time: 34.195 ms
+
+====================================================================================================
+E4: Q03 monthly revenue: live tables -> materialized view mv_daily_sales (stale until REFRESH)
+====================================================================================================
+
+--- BEFORE ---
+WindowAgg (actual time=64.912..64.934 rows=21 loops=1)
+  Buffers: shared hit=2523
+  ->  Sort (actual time=64.902..64.907 rows=21 loops=1)
+        Sort Key: tr.trip_type, ((date_trunc('month'::text, (b.created_at AT TIME ZONE 'Asia/Tehran'::text)))::date)
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=2523
+        ->  HashAggregate (actual time=64.808..64.891 rows=21 loops=1)
+              Group Key: (date_trunc('month'::text, (b.created_at AT TIME ZONE 'Asia/Tehran'::text)))::date, tr.trip_type
+              Batches: 1  Memory Usage: 793kB
+              Buffers: shared hit=2523
+              ->  Hash Join (actual time=10.617..53.549 rows=82758 loops=1)
+                    Hash Cond: (t.trip_id = tr.trip_id)
+                    Buffers: shared hit=2523
+                    ->  Hash Join (actual time=10.182..29.737 rows=82758 loops=1)
+                          Hash Cond: (t.booking_id = b.booking_id)
+                          Buffers: shared hit=2480
+                          ->  Seq Scan on ticket t (actual time=0.002..8.872 rows=82758 loops=1)
+                                Filter: (status = 'issued'::text)
+                                Rows Removed by Filter: 22227
+                                Buffers: shared hit=1664
+                          ->  Hash (actual time=10.145..10.146 rows=67441 loops=1)
+                                Buckets: 131072  Batches: 1  Memory Usage: 4186kB
+                                Buffers: shared hit=816
+                                ->  Seq Scan on booking b (actual time=0.003..4.775 rows=67441 loops=1)
+                                      Buffers: shared hit=816
+                    ->  Hash (actual time=0.424..0.425 rows=3200 loops=1)
+                          Buckets: 4096  Batches: 1  Memory Usage: 182kB
+                          Buffers: shared hit=43
+                          ->  Seq Scan on trip tr (actual time=0.005..0.197 rows=3200 loops=1)
+                                Buffers: shared hit=43
+Planning:
+  Buffers: shared hit=21
+Planning Time: 0.409 ms
+Execution Time: 65.049 ms
+
+--- AFTER ---
+WindowAgg (actual time=0.192..0.207 rows=21 loops=1)
+  Buffers: shared hit=4
+  ->  Sort (actual time=0.189..0.190 rows=21 loops=1)
+        Sort Key: mv_daily_sales.trip_type, ((date_trunc('month'::text, (mv_daily_sales.sale_date)::timestamp with time zone))::date)
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=4
+        ->  HashAggregate (actual time=0.177..0.181 rows=21 loops=1)
+              Group Key: (date_trunc('month'::text, (mv_daily_sales.sale_date)::timestamp with time zone))::date, mv_daily_sales.trip_type
+              Batches: 1  Memory Usage: 48kB
+              Buffers: shared hit=4
+              ->  Seq Scan on mv_daily_sales (actual time=0.005..0.104 rows=492 loops=1)
+                    Buffers: shared hit=4
+Planning Time: 0.093 ms
+Execution Time: 0.225 ms
+
+====================================================================================================
+E8: 'My bookings' lookup: WITHOUT vs WITH ix_booking_user (stage-4 index)
+====================================================================================================
+
+--- BEFORE ---
+Limit (actual time=2.594..2.596 rows=10 loops=1)
+  Buffers: shared hit=816
+  ->  Sort (actual time=2.593..2.594 rows=10 loops=1)
+        Sort Key: created_at DESC
+        Sort Method: top-N heapsort  Memory: 26kB
+        Buffers: shared hit=816
+        ->  Seq Scan on booking (actual time=0.009..2.578 rows=61 loops=1)
+              Filter: (user_id = 10)
+              Rows Removed by Filter: 67380
+              Buffers: shared hit=816
+Planning Time: 0.058 ms
+Execution Time: 2.605 ms
+
+--- AFTER ---
+Limit (actual time=0.004..0.007 rows=10 loops=1)
+  Buffers: shared hit=12
+  ->  Index Scan using ix_booking_user on booking (actual time=0.004..0.006 rows=10 loops=1)
+        Index Cond: (user_id = 10)
+        Buffers: shared hit=12
+Planning Time: 0.033 ms
+Execution Time: 0.012 ms
+
+====================================================================================================
+E9: Expiry scan (BR2): WITHOUT vs WITH partial index ix_booking_pending_exp (stage-4 index)
+====================================================================================================
+
+--- BEFORE ---
+Seq Scan on booking (actual time=2.877..2.913 rows=94 loops=1)
+  Filter: ((status = 'pending'::text) AND (expires_at <= (now() + '01:00:00'::interval)))
+  Rows Removed by Filter: 67347
+  Buffers: shared hit=816
+Planning Time: 0.048 ms
+Execution Time: 2.923 ms
+
+--- AFTER ---
+Index Scan using ix_booking_pending_exp on booking (actual time=0.003..0.012 rows=94 loops=1)
+  Index Cond: (expires_at <= (now() + '01:00:00'::interval))
+  Buffers: shared hit=8
+Planning Time: 0.028 ms
+Execution Time: 0.019 ms
+
+====================================================================================================
+E10: Tickets of the last 7 days: B-tree index on ticket(created_at)
+====================================================================================================
+
+--- BEFORE ---
+Aggregate (actual time=11.631..11.645 rows=1 loops=1)
+  Buffers: shared hit=1664
+  ->  Seq Scan on ticket (actual time=10.617..11.341 rows=4560 loops=1)
+        Filter: (created_at >= (now() - '7 days'::interval))
+        Rows Removed by Filter: 100425
+        Buffers: shared hit=1664
+Planning Time: 0.075 ms
+Execution Time: 11.662 ms
+
+--- AFTER ---
+Aggregate (actual time=0.832..0.833 rows=1 loops=1)
+  Buffers: shared hit=84
+  ->  Index Scan using ix_tmp_ticket_created_btree on ticket (actual time=0.007..0.408 rows=4560 loops=1)
+        Index Cond: (created_at >= (now() - '7 days'::interval))
+        Buffers: shared hit=84
+Planning Time: 0.062 ms
+Execution Time: 0.845 ms
+
+====================================================================================================
+E11: Tickets of the last 7 days: BRIN index on ticket(created_at) (tiny, needs physical order)
+====================================================================================================
+
+--- BEFORE ---
+Aggregate (actual time=11.487..11.488 rows=1 loops=1)
+  Buffers: shared hit=1664
+  ->  Seq Scan on ticket (actual time=10.477..11.182 rows=4560 loops=1)
+        Filter: (created_at >= (now() - '7 days'::interval))
+        Rows Removed by Filter: 100425
+        Buffers: shared hit=1664
+Planning Time: 0.069 ms
+Execution Time: 11.502 ms
+
+--- AFTER ---
+Aggregate (actual time=1.307..1.307 rows=1 loops=1)
+  Buffers: shared hit=130
+  ->  Bitmap Heap Scan on ticket (actual time=0.079..0.809 rows=4560 loops=1)
+        Recheck Cond: (created_at >= (now() - '7 days'::interval))
+        Rows Removed by Index Recheck: 597
+        Heap Blocks: lossy=128
+        Buffers: shared hit=130
+        ->  Bitmap Index Scan on ix_tmp_ticket_created_brin (actual time=0.006..0.006 rows=1280 loops=1)
+              Index Cond: (created_at >= (now() - '7 days'::interval))
+              Buffers: shared hit=2
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.047 ms
+Execution Time: 1.319 ms

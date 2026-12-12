@@ -1,0 +1,39 @@
+query   median ms    rows  title
+Q01           1.4       1  Search: Tehran -> Mashhad on the day of its next trip (the main user feature)
+Q02          44.3      10  Top 10 busiest routes in the last 90 days
+Q03          71.4      21  Monthly revenue per trip type with month-over-month growth (LAG window)
+Q04          83.1      15  Refund rate and refunded money per provider (worst 15)
+Q05         118.3      10  Top 10 customers by spend with DENSE_RANK
+Q06          75.6       4  Customer value quartiles (NTILE) and each quartile's share of revenue
+Q07          27.6      27  Daily revenue, running total and 7-day moving average (last 30 days)
+Q08          30.5      25  Average rating per provider (>= 50 reviews), ranked inside its type
+Q09         149.5      15  Upcoming trips (next 14 days) that are almost sold out (< 10% free)
+Q10          10.4      10  Coupon effectiveness: uses, total and average discount, revenue
+Q11          65.1       7  Payment mix per month: wallet only / gateway only / mixed
+Q12          13.7      20  Idle money: wallets with >= 10M Rial and no booking in 90 days (anti-join)
+Q13          46.8      35  Which departure hours sell best, per trip type (share inside the type)
+Q14          31.7       9  Passenger category mix (adult / child / infant) per trip type
+Q15          74.5       2  How fast do people pay? Percentiles of seconds from booking to payment
+Q16          22.3      12  Weekly conversion: share of bookings confirmed / expired / cancelled (12 weeks)
+Q17         261.5       1  Whole funnel: created -> paid -> travelled -> reviewed
+Q18          51.5      15  Loyal customers: >= 3 confirmed bookings and the average gap between them
+Q19           0.4       6  One-stop flights (next 14 days) between cities WITHOUT a direct route; layover 1
+Q20           0.2      15  Recursive CTE: cities reachable from Zahedan by bus within 2 hops
+Q21           7.1       8  Support: messages and hours to last reply per subject (LATERAL)
+Q22          58.7      29  Revenue by provider type and provider with subtotals (ROLLUP)
+Q23           4.0       3  Does price follow distance? Average price per km and correlation per type
+Q24         137.3      10  Seat utilisation of completed trips per vehicle model
+Q25           0.0       3  Audit trail of one booking (JSONB, partitioned audit_log)
+Q26          33.9      15  Risk screen: users with >= 3 refunds + failed payments in the last 60 days
+Q27          27.0      15  Top-N per group (LATERAL): 3 cheapest upcoming trips on each of the 5 busiest ro
+Q28          18.6      10  "My bookings" page: last 10 bookings of one user with ticket count and route
+
+Slowest 8:
+  Q17     261.5 ms  buffers= 709,388  Whole funnel: created -> paid -> travelled -> reviewed
+  Q09     149.5 ms  buffers=   4,115  Upcoming trips (next 14 days) that are almost sold out (< 10% free)
+  Q24     137.3 ms  buffers=   4,259  Seat utilisation of completed trips per vehicle model
+  Q05     118.3 ms  buffers=   2,947  Top 10 customers by spend with DENSE_RANK
+  Q04      83.1 ms  buffers=   1,930  Refund rate and refunded money per provider (worst 15)
+  Q06      75.6 ms  buffers=   2,480  Customer value quartiles (NTILE) and each quartile's share of revenue
+  Q15      74.5 ms  buffers=   1,712  How fast do people pay? Percentiles of seconds from booking to payment
+  Q03      71.4 ms  buffers=   2,523  Monthly revenue per trip type with month-over-month growth (LAG window
