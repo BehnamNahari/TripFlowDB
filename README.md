@@ -303,4 +303,4 @@ The full list with reasoning is in [docs/DESIGN.md](docs/DESIGN.md).
 [Security](docs/SECURITY.md) · [Performance](docs/PERFORMANCE.md) · [Testing](docs/TESTING.md) · [Query catalog](docs/QUERY_CATALOG.md) ·
 [Error codes](docs/ERROR_CODES.md) · [Walkthrough](docs/WALKTHROUGH.md)
 
-*Educational project: not affiliated with any ticketing company. All data is synthetic.*
+*not affiliated with any ticketing company. All data is synthetic.*
